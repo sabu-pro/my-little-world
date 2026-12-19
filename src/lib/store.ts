@@ -73,7 +73,7 @@ export const useWorld = create<WorldState>()(persist((set, get) => ({
   coins: 120,
   xp: 0,
   level: 1,
-  dogName: "Mochi",
+  dogName: "Sisimanu",
   breed: "Cavapoo",
   mood: 82,
   energy: 76,
@@ -206,6 +206,7 @@ export const useWorld = create<WorldState>()(persist((set, get) => ({
     visionCards: state.visionCards, selfCareDate: state.selfCareDate, selfCareDone: state.selfCareDone,
   }),
   onRehydrateStorage: () => (state) => {
+    if (state?.dogName === "Mochi") state.setDog("Sisimanu", state.breed);
     state?.setHydrated(true);
     void db.tasks.toArray().then((stored) => {
       const merged = new Map(stored.map((task) => [task.id, task]));

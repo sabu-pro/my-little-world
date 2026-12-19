@@ -109,7 +109,7 @@ async function runSync(client: CloudClient) {
         visionCards: [],
         selfCareDate: new Date().toISOString().slice(0, 10),
         selfCareDone: [],
-        dogName: "Mochi",
+        dogName: "Sisimanu",
         breed: "Cavapoo",
         mood: 82,
         energy: 76,
@@ -200,7 +200,7 @@ async function runSync(client: CloudClient) {
       xp: walletResult.data?.experience ?? 0,
       inventory: (inventoryResult.data ?? []).map((row) => row.item_id),
       transactions,
-      dogName: dogResult.data?.name ?? "Mochi",
+      dogName: dogResult.data?.name ?? "Sisimanu",
       breed: dogResult.data?.breed ?? "Cavapoo",
     });
   } catch (error) {
