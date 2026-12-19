@@ -634,6 +634,11 @@ function SettingsView({ onToast }: { onToast: (message: string) => void }) {
   const [permission, setPermission] = useState("default");
   const [deferredPrompt, setDeferredPrompt] = useState<Event | null>(null);
   const [email, setEmail] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
   const [user, setUser] = useState<User | null>(null);
   const [authConfigured, setAuthConfigured] = useState(false);
   const [reminderMinutes, setReminderMinutes] = useState(15);
@@ -741,12 +746,57 @@ function SettingsView({ onToast }: { onToast: (message: string) => void }) {
     if (profileResult.error) { console.error("Could not save timezone", profileResult.error.message); onToast("Preferences saved, but timezone did not update."); return; }
     onToast("Notification preferences saved.");
   };
-  const signIn = async (event: FormEvent) => {
+  const sendSignInCode = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (!supabase) { setAuthError("Supabase sign-in is not configured on this site."); return; }
+    const address = email.trim();
+    if (!address) { setAuthError("Enter your email address first."); return; }
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+    try {
+      const { error } = await supabase.auth.signInWithOtp({ email: address, options: { emailRedirectTo: window.location.origin } });
+      if (error) {
+        console.error("Could not send sign-in code", error.message);
+        setAuthError("Could not send a sign-in code. Check your email and Supabase Auth settings.");
+        return;
+      }
+      setEmail(address);
+      setVerificationCode("");
+      setCodeSent(true);
+      setAuthMessage(`A six-digit sign-in code was sent to ${address}.`);
+    } catch (error) {
+      console.error("Could not send sign-in code", error);
+      setAuthError("Could not send a sign-in code. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+  const verifySignInCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!supabase) { onToast("Add Supabase URL and public key to .env.local first."); return; }
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
-    if (error) { console.error("Could not send sign-in link", error.message); onToast("Could not send sign-in link. Check your Supabase Auth email settings."); return; }
-    onToast("Check your inbox for a sign-in link.");
+    if (!supabase) { setAuthError("Supabase sign-in is not configured on this site."); return; }
+    const token = verificationCode.trim();
+    if (!/^\d{6}$/.test(token)) { setAuthError("Enter the six-digit code from your email."); return; }
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({ email: email.trim(), token, type: "email" });
+      if (error) {
+        console.error("Could not verify sign-in code", error.message);
+        setAuthError("That code is invalid or expired. Request a new one and try again.");
+        return;
+      }
+      setUser(data.user);
+      setVerificationCode("");
+      setCodeSent(false);
+      onToast("You're signed in to your private account.");
+    } catch (error) {
+      console.error("Could not verify sign-in code", error);
+      setAuthError("Could not verify that code. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
   };
   const signOut = async () => {
     if (!supabase) return;
@@ -764,7 +814,19 @@ function SettingsView({ onToast }: { onToast: (message: string) => void }) {
     <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
       <div className="card divide-y divide-[#f1ece6]">
         <div className="p-5"><p className="font-semibold">Your profile</p><p className="mt-1 text-xs text-[#97897f]">Your personal little corner.</p><div className="mt-4 flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-full bg-[#f8dde5] text-xl">🌷</span><div><p className="text-sm font-medium">{user?.email ?? "My Little World"}</p><p className="text-xs text-[#a19489]">{user ? "Supabase account" : "Local profile · this device"}</p></div>{user && <button onClick={signOut} className="ml-auto rounded-full bg-[#f7f2eb] px-3 py-2 text-xs text-[#806d62]"><LogOut size={13} className="mr-1 inline" />Sign out</button>}</div>
-          {!user && <form onSubmit={signIn} className="mt-4 flex gap-2"><input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Your email address" className="min-w-0 flex-1 rounded-xl border border-[#eee5dc] bg-white px-3 py-2.5 text-xs" /><button disabled={!authConfigured} className="rounded-full bg-[#8b6855] px-4 text-xs font-semibold text-white disabled:bg-[#c7b8ac]">Email me a sign-in link</button></form>}
+          {!user && !codeSent && <form onSubmit={sendSignInCode} className="mt-4 flex gap-2"><input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Your email address" aria-label="Your email address" className="min-w-0 flex-1 rounded-xl border border-[#eee5dc] bg-white px-3 py-2.5 text-xs" /><button disabled={!authConfigured || authBusy} className="rounded-full bg-[#8b6855] px-4 text-xs font-semibold text-white disabled:bg-[#c7b8ac]">{authBusy ? "Sending…" : "Email me a sign-in code"}</button></form>}
+          {!user && codeSent && <div className="mt-4">
+            <p className="text-xs text-[#8e8075]">{authMessage} Enter it here to finish signing in on this device.</p>
+            <form onSubmit={verifySignInCode} className="mt-3 flex gap-2">
+              <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" aria-label="Six-digit email code" className="min-w-0 flex-1 rounded-xl border border-[#eee5dc] bg-white px-3 py-2.5 text-sm tracking-[0.3em]" />
+              <button disabled={authBusy} className="rounded-full bg-[#8b6855] px-4 text-xs font-semibold text-white disabled:bg-[#c7b8ac]">{authBusy ? "Checking…" : "Verify code"}</button>
+            </form>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+              <button type="button" onClick={() => void sendSignInCode()} disabled={authBusy} className="font-medium text-[#806d62] underline underline-offset-2 disabled:opacity-50">Resend code</button>
+              <button type="button" onClick={() => { setCodeSent(false); setVerificationCode(""); setAuthError(""); setAuthMessage(""); }} disabled={authBusy} className="text-[#9a8b80] underline underline-offset-2 disabled:opacity-50">Use a different email</button>
+            </div>
+          </div>}
+          {authError && !user && <p role="alert" className="mt-2 text-xs text-[#ad6268]">{authError}</p>}
           {!authConfigured && <p className="mt-2 text-[10px] text-[#a19489]">Add Supabase credentials in .env.local to sign in.</p>}</div>
         <div className="p-5"><p className="font-semibold">Notifications</p><p className="mt-1 text-xs text-[#97897f]">Background push requires the deployed scheduler and VAPID secrets.</p><div className="mt-4 flex items-center justify-between rounded-xl bg-[#faf7f3] p-3"><div><p className="text-sm font-medium">Browser permission</p><p className="text-[11px] text-[#a19489]">Current: {permission}</p></div><button onClick={pushEnabled ? disableNotifications : enableNotifications} disabled={!user} className="rounded-full bg-white px-3 py-2 text-xs font-medium text-[#816c5f] disabled:opacity-50">{user ? pushEnabled ? "Disable push" : "Enable push" : "Sign in first"}</button></div>
           <label className="mt-4 block text-xs font-medium">Remind me before tasks<select value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))} className="mt-2 w-full rounded-xl border border-[#eee5dc] bg-white px-3 py-2.5 text-xs"><option value={5}>5 minutes</option><option value={15}>15 minutes</option><option value={30}>30 minutes</option><option value={60}>1 hour</option><option value={1440}>1 day</option></select></label>
